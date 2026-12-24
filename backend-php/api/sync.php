@@ -546,12 +546,32 @@ if ($action === 'pull') {
                             'online_exams', 'online_exam_submissions', 'syllabus_topics',
                             'student_topic_progress', 'jolly_phonics_plans', 'student_remarks',
                             'live_lessons', 'live_lesson_attendance', 'live_lesson_join_requests',
-                            'grade_resource_attachments', 'shared_whiteboard', 'deleted_classes'
+                            'grade_resource_attachments', 'shared_whiteboard', 'deleted_classes',
+                            'inventory_movements', 'store_requisitions', 'transport_attendance',
+                            'vehicle_maintenance', 'school_budgets', 'department_activities', 'lesson_plans'
                         ];
                         foreach ($staffExtraKeys as $k) {
                             if (array_key_exists($k, $snapData)) {
                                 $result[$k] = $snapData[$k];
                             }
+                        }
+                        // Confidential counselling records: only return to admins or explicitly authorized guidance counselors
+                        $pullPrivs = is_array($authUser['privileges'] ?? null) ? $authUser['privileges'] : [];
+                        if (empty($pullPrivs) && !empty($authUser['id']) && is_array($snapData['users'] ?? null)) {
+                            foreach ($snapData['users'] as $pu) {
+                                if (is_array($pu) && (int)($pu['id'] ?? 0) === (int)$authUser['id'] && is_array($pu['privileges'] ?? null)) {
+                                    $pullPrivs = $pu['privileges'];
+                                    break;
+                                }
+                            }
+                        }
+                        $canPullGuidance = in_array($userRole, $adminRoles, true)
+                            || !empty($pullPrivs['can_access_guidance'])
+                            || (($pullPrivs['role_preset'] ?? '') === 'guidance_counselor');
+                        if ($canPullGuidance && isset($snapData['counselling_records']) && is_array($snapData['counselling_records'])) {
+                            $result['counselling_records'] = $snapData['counselling_records'];
+                        } else {
+                            unset($result['counselling_records']);
                         }
                         if (in_array($userRole, $adminRoles, true) && !empty($snapData['password_reset_requests']) && is_array($snapData['password_reset_requests'])) {
                             $result['password_reset_requests'] = $snapData['password_reset_requests'];
@@ -638,6 +658,8 @@ if ($action === 'pull') {
                             unset($rss);
                         }
                     } else {
+                        // Never expose confidential staff-only counselling records to student/parent accounts
+                        unset($result['counselling_records']);
                         // Scope snapshot-only educational fields strictly to this student/parent's class or student IDs
                         $stuIdSet = array_flip($studentIds);
                         $clsIdSet = array_flip($classIds);
@@ -950,7 +972,10 @@ if ($action === 'pull') {
                     'online_exam_submissions', 'syllabus_topics', 'student_topic_progress',
                     'grade_resource_attachments', 'live_lessons', 'live_lesson_attendance',
                     'live_lesson_join_requests', 'jolly_phonics_plans', 'notices', 'student_admissions',
-                    'password_reset_requests', 'login_audit_logs', 'result_download_logs'
+                    'password_reset_requests', 'login_audit_logs', 'result_download_logs',
+                    'counselling_records', 'inventory_movements', 'store_requisitions',
+                    'transport_attendance', 'vehicle_maintenance', 'school_budgets',
+                    'department_activities', 'lesson_plans'
                 ];
                 foreach ($strictScopedKeys as $scKey) {
                     if (!empty($result[$scKey]) && is_array($result[$scKey])) {
@@ -1272,7 +1297,10 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             'weekly_meal_marking', 'learning_materials', 'homework_submissions', 'online_exams',
                             'online_exam_submissions', 'syllabus_topics', 'student_topic_progress',
                             'grade_resource_attachments', 'live_lessons', 'jolly_phonics_plans', 'notices',
-                            'student_admissions', 'graduation_records'
+                            'student_admissions', 'graduation_records',
+                            'counselling_records', 'inventory_movements', 'store_requisitions',
+                            'transport_attendance', 'vehicle_maintenance', 'school_budgets',
+                            'department_activities', 'lesson_plans'
                         ];
                         foreach ($tenantMergeKeys as $tKey) {
                             if (!is_array($prevSnapData[$tKey] ?? null) || !is_array($snapshotPayload[$tKey] ?? null)) continue;
@@ -1302,6 +1330,13 @@ if ($action === 'push' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                             }
                         }
                         unset($sc);
+                    }
+                    // Preserve confidential counselling records if the pushing user lacks guidance authorization
+                    $isGuidancePushAuthorized = in_array(strtolower((string)($authUser['role'] ?? '')), $adminRoles, true)
+                        || !empty($pushUserPrivs['can_access_guidance'])
+                        || (($pushUserPrivs['role_preset'] ?? '') === 'guidance_counselor');
+                    if (!$isGuidancePushAuthorized && array_key_exists('counselling_records', $prevSnapData)) {
+                        $snapshotPayload['counselling_records'] = $prevSnapData['counselling_records'];
                     }
                     if (!empty($prevSnapData['password_reset_tokens'])) {
                         $snapshotPayload['password_reset_tokens'] = $prevSnapData['password_reset_tokens'];
